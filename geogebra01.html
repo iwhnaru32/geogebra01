@@ -20,7 +20,6 @@
       background-color: #f3f4f6;
     }
 
-    /* 横向きタブレット向け：左にツールバー、右にキャンバスの2カラム配置 */
     .app-container {
       display: flex;
       flex-direction: row;
@@ -30,7 +29,6 @@
       gap: 10px;
     }
 
-    /* 左側：操作パネル */
     .sidebar {
       width: 220px;
       flex-shrink: 0;
@@ -68,21 +66,18 @@
       transform: scale(0.98);
     }
 
-    /* ペンON時のスタイル（青） */
     button.active-pen {
       background-color: #2563eb;
       color: #ffffff;
       border-color: #2563eb;
     }
 
-    /* 消しゴムON時のスタイル（オレンジ） */
     button.active-eraser {
       background-color: #d97706;
       color: #ffffff;
       border-color: #d97706;
     }
 
-    /* 一括削除ボタンのスタイル（赤系） */
     button.btn-danger {
       color: #dc2626;
       border-color: #fca5a5;
@@ -112,7 +107,6 @@
       border-radius: 6px;
     }
 
-    /* 右側：GeoGebra 描画エリア */
     .canvas-wrapper {
       flex: 1;
       height: 100%;
@@ -129,7 +123,6 @@
       height: 100%;
     }
 
-    /* 保存画像のオーバーレイ（モーダル）表示 */
     #snapshot-modal {
       display: none;
       position: fixed;
@@ -177,16 +170,13 @@
 <body>
 
   <div class="app-container">
-    <!-- 左側ツールバー -->
     <div class="sidebar">
-      <!-- 描画・消去ツール群 -->
       <button id="btn-pen" type="button">✏️ ペン：OFF</button>
-      <button id="btn-eraser" type="button">🧹 消しゴム：OFF</button>
+      <button id="btn-eraser" type="button">🧹 消しゴム（タップ消去）：OFF</button>
       <button id="btn-clear-ink" class="btn-danger" type="button">🗑️ 手書きを全消去</button>
 
       <div class="section-divider"></div>
 
-      <!-- 画面保存・閲覧ツール群 -->
       <button id="btn-save" type="button">📷 画面を保存</button>
       <button id="btn-show" type="button">🖼️ 保存画面を表示</button>
       <div class="nav-group">
@@ -196,13 +186,11 @@
       <div id="snapshot-status">保存枚数: 0枚</div>
     </div>
 
-    <!-- 右側 GeoGebra 描画枠 -->
     <div class="canvas-wrapper" id="canvas-wrapper">
       <div id="ggb-element"></div>
     </div>
   </div>
 
-  <!-- 保存した画面の拡大プレビュー（モーダル） -->
   <div id="snapshot-modal">
     <div class="modal-content">
       <div class="modal-header">
@@ -222,8 +210,7 @@
 
   <script>
     let ggbApi = null;
-    // 現在のツール状態: "move" | "pen" | "eraser"
-    let currentTool = "move";
+    let currentTool = "move"; // "move" | "pen" | "eraser"
     const savedSnapshots = [];
     let currentIndex = -1;
 
@@ -233,6 +220,14 @@
         width: wrapper.clientWidth || 800,
         height: wrapper.clientHeight || 500
       };
+    }
+
+    // タップしたオブジェクトがペン描画（penstroke）なら削除するハンドラ
+    function handleEraserClick(objName) {
+      if (!ggbApi || currentTool !== "eraser" || !objName) return;
+      if (ggbApi.getObjectType(objName) === "penstroke") {
+        ggbApi.deleteObject(objName);
+      }
     }
 
     window.addEventListener("load", function() {
@@ -277,15 +272,19 @@
     const snapshotStatus = document.getElementById("snapshot-status");
     const snapshotIndexLabel = document.getElementById("snapshot-index-label");
 
-    // ツール状態（移動 / ペン / 消しゴム）を一元管理する関数
     function setToolMode(tool) {
       if (!ggbApi) return;
+
+      // 前の消しゴムリスナーを解除
+      if (currentTool === "eraser" && typeof ggbApi.unregisterClickListener === "function") {
+        ggbApi.unregisterClickListener("handleEraserClick");
+      }
+
       currentTool = tool;
 
-      // ボタン表示を一旦リセット
       btnPen.textContent = "✏️ ペン：OFF";
       btnPen.classList.remove("active-pen");
-      btnEraser.textContent = "🧹 消しゴム：OFF";
+      btnEraser.textContent = "🧹 消しゴム（タップ消去）：OFF";
       btnEraser.classList.remove("active-eraser");
 
       if (tool === "pen") {
@@ -293,29 +292,28 @@
         btnPen.textContent = "✏️ ペン：ON";
         btnPen.classList.add("active-pen");
       } else if (tool === "eraser") {
-        ggbApi.setMode(63); // フリーハンド消去（消しゴム）ツール
-        btnEraser.textContent = "🧹 消しゴム：ON";
+        ggbApi.setMode(0);  // 選択・タップ判定しやすいモードにしてクリックリスナーで消去
+        if (typeof ggbApi.registerClickListener === "function") {
+          ggbApi.registerClickListener("handleEraserClick");
+        }
+        btnEraser.textContent = "🧹 消しゴム（タップ消去）：ON";
         btnEraser.classList.add("active-eraser");
       } else {
-        ggbApi.setMode(0);  // 通常の移動・選択モード
+        ggbApi.setMode(0);
       }
     }
 
-    // ペンボタン：ON/OFF切り替え
     btnPen.addEventListener("click", function() {
       setToolMode(currentTool === "pen" ? "move" : "pen");
     });
 
-    // 消しゴムボタン：ON/OFF切り替え
     btnEraser.addEventListener("click", function() {
       setToolMode(currentTool === "eraser" ? "move" : "eraser");
     });
 
-    // 手書き（ペン描画）のみを一括削除するボタン
     btnClearInk.addEventListener("click", function() {
       if (!ggbApi) return;
 
-      // GeoGebra上の全オブジェクトからペン描画（penstroke）だけを抽出
       const allObjects = ggbApi.getAllObjectNames();
       const penStrokes = allObjects.filter(name => ggbApi.getObjectType(name) === "penstroke");
 
