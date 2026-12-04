@@ -123,9 +123,9 @@
       width: 100%;
       height: 100%;
     }
-    /* 消しゴムON時にページ全体のスクロールやジェスチャを抑制 */
-    .canvas-wrapper.eraser-active {
-      touch-action: none;
+    .canvas-wrapper.eraser-active,
+    .canvas-wrapper.eraser-active canvas {
+      touch-action: none !important;
     }
 
     #snapshot-modal {
@@ -221,6 +221,7 @@
     let currentIndex = -1;
 
     const canvasWrapper = document.getElementById("canvas-wrapper");
+    const ggbElement = document.getElementById("ggb-element");
     const btnPen = document.getElementById("btn-pen");
     const btnEraser = document.getElementById("btn-eraser");
     const btnClearInk = document.getElementById("btn-clear-ink");
@@ -243,10 +244,10 @@
       };
     }
 
-    // 画面上のクライアント座標(clientX, clientY)を GeoGebra の数学座標(x, y)へ変換
     function clientToGgbCoords(clientX, clientY) {
       if (!ggbApi) return null;
-      const rect = canvasWrapper.getBoundingClientRect();
+      const targetCanvas = ggbElement.querySelector("canvas") || canvasWrapper;
+      const rect = targetCanvas.getBoundingClientRect();
       const px = clientX - rect.left;
       const py = clientY - rect.top;
 
@@ -259,12 +260,27 @@
 
       const gx = xMin + (px / width) * (xMax - xMin);
       const gy = yMax - (py / height) * (yMax - yMin);
-      const tolerance = Math.max((xMax - xMin) / width, (yMax - yMin) / height) * 14;
+      const tolerance = Math.max((xMax - xMin) / width, (yMax - yMin) / height) * 20;
 
       return { gx, gy, tolerance };
     }
 
-    // 指定座標の近くにある手書き線（penstroke）を削除
+    // XML内の座標ペアを抽出するヘルパー（属性名・タグ名の違いを吸収）
+    function extractCoordsFromXml(xml) {
+      const coords = [];
+      // x="..." y="..." または x='...' y='...' を抽出
+      const attrRegex = /\bx\s*=\s*["']([^"']+)["'][^>]*\by\s*=\s*["']([^"']+)["']/gi;
+      let m;
+      while ((m = attrRegex.exec(xml)) !== null) {
+        const x = parseFloat(m[1]);
+        const y = parseFloat(m[2]);
+        if (!Number.isNaN(x) && !Number.isNaN(y)) {
+          coords.push([x, y]);
+        }
+      }
+      return coords;
+    }
+
     function erasePenStrokeAt(clientX, clientY) {
       if (!ggbApi || currentTool !== "eraser") return;
       const pos = clientToGgbCoords(clientX, clientY);
@@ -272,41 +288,59 @@
 
       const allObjects = ggbApi.getAllObjectNames();
       for (const name of allObjects) {
-        if (ggbApi.getObjectType(name) !== "penstroke") continue;
+        const type = ggbApi.getObjectType(name);
+        if (type !== "penstroke") continue;
 
         const xml = ggbApi.getXML(name);
-        // XML内の <point x="..." y="..."/> 座標を走査して消しゴム位置との距離を判定
-        const pointRegex = /<point\b[^>]*\bx="([^"]+)"[^>]*\by="([^"]+)"/g;
-        let match;
+        const coords = extractCoordsFromXml(xml);
         let hit = false;
-        while ((match = pointRegex.exec(xml)) !== null) {
-          const sx = parseFloat(match[1]);
-          const sy = parseFloat(match[2]);
-          const dist = Math.hypot(sx - pos.gx, sy - pos.gy);
-          if (dist <= pos.tolerance) {
+
+        for (let i = 0; i < coords.length; i++) {
+          const [sx, sy] = coords[i];
+          if (Math.hypot(sx - pos.gx, sy - pos.gy) <= pos.tolerance) {
             hit = true;
             break;
           }
+          // 点と点の線分上の近接判定も追加（速く動かしたときの抜け漏れ防止）
+          if (i > 0) {
+            const [px0, py0] = coords[i - 1];
+            const dx = sx - px0;
+            const dy = sy - py0;
+            const lenSq = dx * dx + dy * dy;
+            if (lenSq > 0) {
+              const t = Math.max(0, Math.min(1, ((pos.gx - px0) * dx + (pos.gy - py0) * dy) / lenSq));
+              const projX = px0 + t * dx;
+              const projY = py0 + t * dy;
+              if (Math.hypot(projX - pos.gx, projY - pos.gy) <= pos.tolerance) {
+                hit = true;
+                break;
+              }
+            }
+          }
         }
+
         if (hit) {
           ggbApi.deleteObject(name);
         }
       }
     }
 
-    // ポインターイベントで「タップ」と「なぞり」の両方に対応
-    canvasWrapper.addEventListener("pointerdown", function(e) {
-      if (currentTool !== "eraser") return;
-      isErasing = true;
-      e.preventDefault();
-      erasePenStrokeAt(e.clientX, e.clientY);
-    }, { passive: false });
+    function attachEraserListeners() {
+      const target = ggbElement.querySelector("canvas") || canvasWrapper;
 
-    canvasWrapper.addEventListener("pointermove", function(e) {
-      if (currentTool !== "eraser" || !isErasing) return;
-      e.preventDefault();
-      erasePenStrokeAt(e.clientX, e.clientY);
-    }, { passive: false });
+      target.onpointerdown = function(e) {
+        if (currentTool !== "eraser") return;
+        isErasing = true;
+        e.preventDefault();
+        erasePenStrokeAt(e.clientX, e.clientY);
+      };
+
+      target.onpointermove = function(e) {
+        if (currentTool !== "eraser" || !isErasing) return;
+        e.preventDefault();
+        erasePenStrokeAt(e.clientX, e.clientY);
+      };
+    }
 
     window.addEventListener("pointerup", function() {
       isErasing = false;
@@ -330,6 +364,7 @@
         "appletOnLoad": function(api) {
           ggbApi = api;
           ggbApi.setPerspective("G");
+          setTimeout(attachEraserListeners, 300);
         }
       };
       const applet = new GGBApplet(params, true);
@@ -340,6 +375,7 @@
       if (!ggbApi) return;
       const size = getCanvasSize();
       ggbApi.setSize(size.width, size.height);
+      setTimeout(attachEraserListeners, 200);
     });
 
     function setToolMode(tool) {
@@ -354,12 +390,13 @@
       canvasWrapper.classList.remove("eraser-active");
 
       if (tool === "pen") {
-        ggbApi.setMode(62); // ペンツール
+        ggbApi.setMode(62);
         btnPen.textContent = "✏️ ペン：ON";
         btnPen.classList.add("active-pen");
       } else if (tool === "eraser") {
         ggbApi.setMode(0);
         canvasWrapper.classList.add("eraser-active");
+        attachEraserListeners();
         btnEraser.textContent = "🧹 消しゴム：ON";
         btnEraser.classList.add("active-eraser");
       } else {
