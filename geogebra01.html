@@ -39,13 +39,14 @@
       padding: 10px;
       border-radius: 12px;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-      overflow-y: auto;
+      overflow: hidden;
     }
 
     .section-divider {
       height: 1px;
       background-color: #e5e7eb;
       margin: 2px 0;
+      flex-shrink: 0;
     }
 
     button {
@@ -61,6 +62,7 @@
       cursor: pointer;
       touch-action: manipulation;
       transition: background-color 0.15s, transform 0.05s;
+      flex-shrink: 0;
     }
     button:active {
       transform: scale(0.98);
@@ -90,6 +92,7 @@
     .nav-group {
       display: flex;
       gap: 6px;
+      flex-shrink: 0;
     }
     .nav-group button {
       flex: 1;
@@ -105,40 +108,59 @@
       padding: 5px;
       background: #f9fafb;
       border-radius: 6px;
+      flex-shrink: 0;
     }
 
-    /* 保存枚数の下に表示するミニプレビュー枠 */
-    .sidebar-preview-box {
+    /* 保存枚数の下に表示するスクロール可能なサムネイル一覧 */
+    .sidebar-gallery-container {
       flex: 1;
-      min-height: 90px;
-      border: 1px dashed #cbd5e1;
+      min-height: 80px;
+      border: 1px solid #e2e8f0;
       border-radius: 8px;
       background: #f8fafc;
       padding: 6px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      cursor: pointer;
-      overflow: hidden;
+      gap: 6px;
     }
-    .sidebar-preview-box.has-image {
-      border-style: solid;
-      border-color: #cbd5e1;
-      background: #ffffff;
-    }
-    .sidebar-preview-label {
+    .sidebar-gallery-empty {
+      margin: auto;
       font-size: 11px;
       color: #64748b;
       text-align: center;
     }
-    #sidebar-preview-img {
-      display: none;
-      max-width: 100%;
-      max-height: calc(100% - 18px);
+    .thumb-item {
+      border: 2px solid #cbd5e1;
+      border-radius: 6px;
+      background: #ffffff;
+      padding: 4px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex-shrink: 0;
+      transition: border-color 0.15s, background-color 0.15s;
+    }
+    .thumb-item.selected {
+      border-color: #2563eb;
+      background-color: #eff6ff;
+    }
+    .thumb-label {
+      font-size: 11px;
+      font-weight: bold;
+      color: #475569;
+    }
+    .thumb-item.selected .thumb-label {
+      color: #1d4ed8;
+    }
+    .thumb-img {
+      width: 100%;
+      height: 76px;
       object-fit: contain;
       border-radius: 4px;
+      background: #ffffff;
     }
 
     .canvas-wrapper {
@@ -224,10 +246,9 @@
       </div>
       <div id="snapshot-status">保存枚数: 0枚</div>
 
-      <!-- 保存枚数の下のミニプレビュー領域 -->
-      <div id="sidebar-preview-box" class="sidebar-preview-box" title="タップで拡大表示">
-        <span id="sidebar-preview-label" class="sidebar-preview-label">保存画像なし</span>
-        <img id="sidebar-preview-img" alt="保存画面ミニプレビュー">
+      <!-- 保存枚数の下のスクロール一覧領域 -->
+      <div id="sidebar-gallery" class="sidebar-gallery-container">
+        <div id="sidebar-gallery-empty" class="sidebar-gallery-empty">保存画像なし</div>
       </div>
     </div>
 
@@ -276,9 +297,7 @@
     const snapshotImg = document.getElementById("snapshot-img");
     const snapshotStatus = document.getElementById("snapshot-status");
     const snapshotIndexLabel = document.getElementById("snapshot-index-label");
-    const sidebarPreviewBox = document.getElementById("sidebar-preview-box");
-    const sidebarPreviewImg = document.getElementById("sidebar-preview-img");
-    const sidebarPreviewLabel = document.getElementById("sidebar-preview-label");
+    const sidebarGallery = document.getElementById("sidebar-gallery");
 
     function getCanvasSize() {
       return {
@@ -470,44 +489,68 @@
       }
     });
 
-    // サイドバーのミニプレビューを更新
-    function updateSidebarPreview() {
-      if (savedSnapshots.length > 0 && currentIndex >= 0) {
-        sidebarPreviewImg.src = savedSnapshots[currentIndex];
-        sidebarPreviewImg.style.display = "block";
-        sidebarPreviewLabel.textContent = `${currentIndex + 1} / ${savedSnapshots.length} 枚目（タップで拡大）`;
-        sidebarPreviewBox.classList.add("has-image");
-      } else {
-        sidebarPreviewImg.src = "";
-        sidebarPreviewImg.style.display = "none";
-        sidebarPreviewLabel.textContent = "保存画像なし";
-        sidebarPreviewBox.classList.remove("has-image");
+    function renderSidebarGallery(scrollIntoViewIndex = -1) {
+      sidebarGallery.innerHTML = "";
+
+      if (savedSnapshots.length === 0) {
+        const emptyEl = document.createElement("div");
+        emptyEl.className = "sidebar-gallery-empty";
+        emptyEl.textContent = "保存画像なし";
+        sidebarGallery.appendChild(emptyEl);
+        return;
       }
+
+      savedSnapshots.forEach((dataUrl, idx) => {
+        const item = document.createElement("div");
+        item.className = "thumb-item" + (idx === currentIndex ? " selected" : "");
+
+        const label = document.createElement("div");
+        label.className = "thumb-label";
+        label.textContent = `${idx + 1} 枚目`;
+
+        const img = document.createElement("img");
+        img.className = "thumb-img";
+        img.src = dataUrl;
+        img.alt = `保存画面 ${idx + 1} 枚目`;
+
+        item.appendChild(label);
+        item.appendChild(img);
+
+        item.addEventListener("click", function() {
+          selectSnapshot(idx, false);
+        });
+
+        sidebarGallery.appendChild(item);
+
+        if (idx === scrollIntoViewIndex) {
+          item.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
     }
 
-    function updateLabels() {
+    function updateLabels(scrollIntoViewIndex = -1) {
       snapshotStatus.textContent = `保存枚数: ${savedSnapshots.length}枚`;
       if (savedSnapshots.length > 0 && currentIndex >= 0) {
         snapshotIndexLabel.textContent = `（${currentIndex + 1} / ${savedSnapshots.length} 枚目）`;
       } else {
         snapshotIndexLabel.textContent = "";
       }
-      updateSidebarPreview();
+      renderSidebarGallery(scrollIntoViewIndex);
     }
 
-    function selectSnapshot(index) {
+    function selectSnapshot(index, shouldScroll = true) {
       if (savedSnapshots.length === 0) {
         alert("まだ保存された画面がありません。");
         return false;
       }
       currentIndex = (index + savedSnapshots.length) % savedSnapshots.length;
       snapshotImg.src = savedSnapshots[currentIndex];
-      updateLabels();
+      updateLabels(shouldScroll ? currentIndex : -1);
       return true;
     }
 
     function openSnapshotModal(index) {
-      if (selectSnapshot(index)) {
+      if (selectSnapshot(index, true)) {
         snapshotModal.style.display = "flex";
       }
     }
@@ -522,7 +565,7 @@
       const dataUrl = "data:image/png;base64," + pngBase64;
       savedSnapshots.push(dataUrl);
       currentIndex = savedSnapshots.length - 1;
-      updateLabels();
+      updateLabels(currentIndex);
 
       const originalText = btnSave.textContent;
       btnSave.textContent = "✔ 保存しました！";
@@ -538,14 +581,8 @@
       openSnapshotModal(currentIndex);
     });
 
-    sidebarPreviewBox.addEventListener("click", function() {
-      if (savedSnapshots.length === 0) return;
-      if (currentIndex < 0) currentIndex = 0;
-      openSnapshotModal(currentIndex);
-    });
-
-    btnPrev.addEventListener("click", function() { selectSnapshot(currentIndex - 1); });
-    btnNext.addEventListener("click", function() { selectSnapshot(currentIndex + 1); });
+    btnPrev.addEventListener("click", function() { selectSnapshot(currentIndex - 1, true); });
+    btnNext.addEventListener("click", function() { selectSnapshot(currentIndex + 1, true); });
     modalPrev.addEventListener("click", function() { openSnapshotModal(currentIndex - 1); });
     modalNext.addEventListener("click", function() { openSnapshotModal(currentIndex + 1); });
 
