@@ -117,10 +117,15 @@
       display: flex;
       align-items: center;
       justify-content: center;
+      position: relative;
     }
     #ggb-element {
       width: 100%;
       height: 100%;
+    }
+    /* 消しゴムON時にページ全体のスクロールやジェスチャを抑制 */
+    .canvas-wrapper.eraser-active {
+      touch-action: none;
     }
 
     #snapshot-modal {
@@ -172,7 +177,7 @@
   <div class="app-container">
     <div class="sidebar">
       <button id="btn-pen" type="button">✏️ ペン：OFF</button>
-      <button id="btn-eraser" type="button">🧹 消しゴム（タップ消去）：OFF</button>
+      <button id="btn-eraser" type="button">🧹 消しゴム：OFF</button>
       <button id="btn-clear-ink" class="btn-danger" type="button">🗑️ 手書きを全消去</button>
 
       <div class="section-divider"></div>
@@ -211,24 +216,104 @@
   <script>
     let ggbApi = null;
     let currentTool = "move"; // "move" | "pen" | "eraser"
+    let isErasing = false;
     const savedSnapshots = [];
     let currentIndex = -1;
 
+    const canvasWrapper = document.getElementById("canvas-wrapper");
+    const btnPen = document.getElementById("btn-pen");
+    const btnEraser = document.getElementById("btn-eraser");
+    const btnClearInk = document.getElementById("btn-clear-ink");
+    const btnSave = document.getElementById("btn-save");
+    const btnShow = document.getElementById("btn-show");
+    const btnPrev = document.getElementById("btn-prev");
+    const btnNext = document.getElementById("btn-next");
+    const modalPrev = document.getElementById("modal-prev");
+    const modalNext = document.getElementById("modal-next");
+    const btnHide = document.getElementById("btn-hide");
+    const snapshotModal = document.getElementById("snapshot-modal");
+    const snapshotImg = document.getElementById("snapshot-img");
+    const snapshotStatus = document.getElementById("snapshot-status");
+    const snapshotIndexLabel = document.getElementById("snapshot-index-label");
+
     function getCanvasSize() {
-      const wrapper = document.getElementById("canvas-wrapper");
       return {
-        width: wrapper.clientWidth || 800,
-        height: wrapper.clientHeight || 500
+        width: canvasWrapper.clientWidth || 800,
+        height: canvasWrapper.clientHeight || 500
       };
     }
 
-    // タップしたオブジェクトがペン描画（penstroke）なら削除するハンドラ
-    function handleEraserClick(objName) {
-      if (!ggbApi || currentTool !== "eraser" || !objName) return;
-      if (ggbApi.getObjectType(objName) === "penstroke") {
-        ggbApi.deleteObject(objName);
+    // 画面上のクライアント座標(clientX, clientY)を GeoGebra の数学座標(x, y)へ変換
+    function clientToGgbCoords(clientX, clientY) {
+      if (!ggbApi) return null;
+      const rect = canvasWrapper.getBoundingClientRect();
+      const px = clientX - rect.left;
+      const py = clientY - rect.top;
+
+      const xMin = ggbApi.getXmin();
+      const xMax = ggbApi.getXmax();
+      const yMin = ggbApi.getYmin();
+      const yMax = ggbApi.getYmax();
+      const width = rect.width || 1;
+      const height = rect.height || 1;
+
+      const gx = xMin + (px / width) * (xMax - xMin);
+      const gy = yMax - (py / height) * (yMax - yMin);
+      const tolerance = Math.max((xMax - xMin) / width, (yMax - yMin) / height) * 14;
+
+      return { gx, gy, tolerance };
+    }
+
+    // 指定座標の近くにある手書き線（penstroke）を削除
+    function erasePenStrokeAt(clientX, clientY) {
+      if (!ggbApi || currentTool !== "eraser") return;
+      const pos = clientToGgbCoords(clientX, clientY);
+      if (!pos) return;
+
+      const allObjects = ggbApi.getAllObjectNames();
+      for (const name of allObjects) {
+        if (ggbApi.getObjectType(name) !== "penstroke") continue;
+
+        const xml = ggbApi.getXML(name);
+        // XML内の <point x="..." y="..."/> 座標を走査して消しゴム位置との距離を判定
+        const pointRegex = /<point\b[^>]*\bx="([^"]+)"[^>]*\by="([^"]+)"/g;
+        let match;
+        let hit = false;
+        while ((match = pointRegex.exec(xml)) !== null) {
+          const sx = parseFloat(match[1]);
+          const sy = parseFloat(match[2]);
+          const dist = Math.hypot(sx - pos.gx, sy - pos.gy);
+          if (dist <= pos.tolerance) {
+            hit = true;
+            break;
+          }
+        }
+        if (hit) {
+          ggbApi.deleteObject(name);
+        }
       }
     }
+
+    // ポインターイベントで「タップ」と「なぞり」の両方に対応
+    canvasWrapper.addEventListener("pointerdown", function(e) {
+      if (currentTool !== "eraser") return;
+      isErasing = true;
+      e.preventDefault();
+      erasePenStrokeAt(e.clientX, e.clientY);
+    }, { passive: false });
+
+    canvasWrapper.addEventListener("pointermove", function(e) {
+      if (currentTool !== "eraser" || !isErasing) return;
+      e.preventDefault();
+      erasePenStrokeAt(e.clientX, e.clientY);
+    }, { passive: false });
+
+    window.addEventListener("pointerup", function() {
+      isErasing = false;
+    });
+    window.addEventListener("pointercancel", function() {
+      isErasing = false;
+    });
 
     window.addEventListener("load", function() {
       const size = getCanvasSize();
@@ -257,46 +342,25 @@
       ggbApi.setSize(size.width, size.height);
     });
 
-    const btnPen = document.getElementById("btn-pen");
-    const btnEraser = document.getElementById("btn-eraser");
-    const btnClearInk = document.getElementById("btn-clear-ink");
-    const btnSave = document.getElementById("btn-save");
-    const btnShow = document.getElementById("btn-show");
-    const btnPrev = document.getElementById("btn-prev");
-    const btnNext = document.getElementById("btn-next");
-    const modalPrev = document.getElementById("modal-prev");
-    const modalNext = document.getElementById("modal-next");
-    const btnHide = document.getElementById("btn-hide");
-    const snapshotModal = document.getElementById("snapshot-modal");
-    const snapshotImg = document.getElementById("snapshot-img");
-    const snapshotStatus = document.getElementById("snapshot-status");
-    const snapshotIndexLabel = document.getElementById("snapshot-index-label");
-
     function setToolMode(tool) {
       if (!ggbApi) return;
-
-      // 前の消しゴムリスナーを解除
-      if (currentTool === "eraser" && typeof ggbApi.unregisterClickListener === "function") {
-        ggbApi.unregisterClickListener("handleEraserClick");
-      }
-
       currentTool = tool;
+      isErasing = false;
 
       btnPen.textContent = "✏️ ペン：OFF";
       btnPen.classList.remove("active-pen");
-      btnEraser.textContent = "🧹 消しゴム（タップ消去）：OFF";
+      btnEraser.textContent = "🧹 消しゴム：OFF";
       btnEraser.classList.remove("active-eraser");
+      canvasWrapper.classList.remove("eraser-active");
 
       if (tool === "pen") {
         ggbApi.setMode(62); // ペンツール
         btnPen.textContent = "✏️ ペン：ON";
         btnPen.classList.add("active-pen");
       } else if (tool === "eraser") {
-        ggbApi.setMode(0);  // 選択・タップ判定しやすいモードにしてクリックリスナーで消去
-        if (typeof ggbApi.registerClickListener === "function") {
-          ggbApi.registerClickListener("handleEraserClick");
-        }
-        btnEraser.textContent = "🧹 消しゴム（タップ消去）：ON";
+        ggbApi.setMode(0);
+        canvasWrapper.classList.add("eraser-active");
+        btnEraser.textContent = "🧹 消しゴム：ON";
         btnEraser.classList.add("active-eraser");
       } else {
         ggbApi.setMode(0);
